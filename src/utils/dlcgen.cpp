@@ -36,7 +36,9 @@ namespace
 	//      still applies high-order COMPAT packs after common:/ remount.
 	//   8: AUDIO_* configs land under x64/audio/ and AUDIO_WAVEPACK is a plain
 	//      folder of .awc files (matching retail mptuner), not stream.rpf.
-	constexpr int kGeneratorVersion = 8;
+	//   9: mark stream.rpf as overlay="true" so streamed assets in FiveM
+	//      resources can replace stock or earlier-DLC files as well as add new ones.
+	constexpr int kGeneratorVersion = 9;
 
 	// The sequence number written to setup2.xml's <order>.
 	//
@@ -599,7 +601,7 @@ namespace
 			xml << "      <filename>" << xml_escape(device) << ":/%PLATFORM%/"
 				<< kStreamArchive << "</filename>\n";
 			xml << "      <fileType>RPF_FILE</fileType>\n";
-			xml << "      <overlay value=\"false\" />\n";
+			xml << "      <overlay value=\"true\" />\n";
 			xml << "      <disabled value=\"true\" />\n";
 			xml << "      <persistent value=\"true\" />\n";
 			xml << "    </Item>\n";
