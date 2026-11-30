@@ -70,6 +70,12 @@ namespace i18n
 			g_language == Lang::Chinese ? "zh" : "en");
 	}
 
+	bool isChinese()
+	{
+		init();
+		return g_language == Lang::Chinese;
+	}
+
 	void show(Message message)
 	{
 		init();

@@ -3,6 +3,7 @@
 #include "utils/dlcgen.h"
 #include "utils/rsccompat.h"
 #include "utils/i18n.h"
+#include "utils/progress_ui.h"
 #include "hooks/DlclistHook.h"
 
 #include <algorithm>
@@ -570,6 +571,8 @@ namespace fivem
 		out.pack = MakePackName(resourceDir);
 		out.dataFiles.clear();
 		out.assets.clear();
+		out.isMap = false;
+		out.combineData = false;
 
 		std::set<std::string> seenDataFiles;
 
@@ -604,6 +607,19 @@ namespace fivem
 			{
 				const std::string lowered = lower_copy(value);
 				out.isMap = lowered == "yes" || lowered == "true" || lowered == "1";
+			}
+		}
+
+		// combine_data 'yes'
+		size_t combinePos = find_word(text, "combine_data", 0);
+		if (combinePos != npos)
+		{
+			size_t i = combinePos + std::strlen("combine_data");
+			std::string value;
+			if (read_string(text, i, value))
+			{
+				const std::string lowered = lower_copy(value);
+				out.combineData = lowered == "yes" || lowered == "true" || lowered == "1";
 			}
 		}
 
@@ -967,11 +983,17 @@ namespace fivem
 		}
 
 		const uint64_t started = GetTickCount64();
+		const bool zh = i18n::isChinese();
+		progress_ui::Begin(250);
+		progress_ui::UpdateUtf8(2,
+			zh ? "正在扫描 unpack-mods 模组目录..." : "Scanning unpack-mods directory...",
+			config::unpack_root().string());
 
 		std::string scanError;
 		const std::vector<Resource> resources = Scan(scanError);
 		if (!scanError.empty())
 		{
+			progress_ui::End();
 			logger::write("fivem", "[init] %s", scanError.c_str());
 			return;
 		}
@@ -989,8 +1011,19 @@ namespace fivem
 			config::get_value<bool>("fivem", "warnIncompatibleResources", true);
 		const bool enhanced = IsEnhanced();
 
-		for (const auto& resource : resources)
+		const int totalResources = static_cast<int>(resources.size());
+		for (int idx = 0; idx < totalResources; ++idx)
 		{
+			const auto& resource = resources[static_cast<size_t>(idx)];
+			const int pct = totalResources > 0 ? (5 + (65 * idx) / totalResources) : 70;
+			progress_ui::UpdateUtf8(pct,
+				(zh ? "正在处理模组 [" : "Processing mod [") +
+					std::to_string(idx + 1) + "/" + std::to_string(totalResources) + "]: " +
+					resource.name,
+				(zh ? "校验资源与生成 DLC 缓存 (" : "Checking assets & building DLC cache (") +
+					std::to_string(resource.assets.size()) +
+					(zh ? " 个流式文件)" : " streamed files)"));
+
 			if (warnIncompatible)
 			{
 				std::vector<std::string> paths = resource.assets;
@@ -1086,12 +1119,54 @@ namespace fivem
 			logger::write("fivem", "[init] registerAddonPacks=off; traditional "
 				"dlcpacks not auto-added (tracked removals still apply)");
 
+		std::vector<dlclist::CombinedDataInput> combinedInputs;
+		for (const auto& resource : resources)
+		{
+			if (!resource.combineData)
+				continue;
+			for (const auto& file : resource.dataFiles)
+			{
+				const bool isVehicles = _stricmp(file.type.c_str(), "VEHICLE_METADATA_FILE") == 0;
+				const bool isHandling = _stricmp(file.type.c_str(), "HANDLING_FILE") == 0;
+				const bool isLayouts = _stricmp(file.type.c_str(), "VEHICLE_LAYOUTS_FILE") == 0;
+				if (!isVehicles && !isHandling && !isLayouts)
+					continue;
+				const fs::path src = resource.dir / fs::path(file.path);
+				std::ifstream in(src, std::ios::binary);
+				if (!in)
+				{
+					logger::write("fivem", "[combine] %s: cannot read %s",
+						resource.name.c_str(), file.path.c_str());
+					continue;
+				}
+				std::string xml((std::istreambuf_iterator<char>(in)),
+					std::istreambuf_iterator<char>());
+				if (xml.empty())
+					continue;
+				const char* canonicalType = isVehicles ? "VEHICLE_METADATA_FILE"
+					: (isHandling ? "HANDLING_FILE" : "VEHICLE_LAYOUTS_FILE");
+				combinedInputs.push_back({
+					resource.name,
+					canonicalType,
+					std::move(xml),
+				});
+			}
+		}
+
 		dlclist::Reserve(packs, pruneAddons, claimableAddons);
+		dlclist::ReserveCombinedData(combinedInputs);
 
 		// The archive is still closed here, so the list can be rewritten as plain
 		// file I/O. When it is still NG-encrypted, this call only decides that one
 		// read-only pass is needed and the work is deferred to OnArchiveOpened.
+		progress_ui::UpdateUtf8(72,
+			zh ? "正在检查并更新 mods/update/update.rpf..." : "Updating mods/update/update.rpf...",
+			"dlclist.xml / gameconfig.xml / combine_data");
 		dlclist::Prepare();
+		progress_ui::UpdateUtf8(100,
+			zh ? "模组准备完成，正在启动游戏..." : "Mods ready, launching game...",
+			"");
+		progress_ui::End();
 
 		// Manifest tracks traditional packs this loader is responsible for:
 		// still-present previous claims, lines inserted this run, and (when

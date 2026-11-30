@@ -27,6 +27,7 @@ namespace fivem
 		std::vector<DataFile> dataFiles;
 		std::vector<std::string> assets;  // resource-relative streamed files
 		bool isMap = false;
+		bool combineData = false;
 
 		// One entry per input file that ends up in the generated archive, kept
 		// so a later run can tell whether the archive is still current. Size and

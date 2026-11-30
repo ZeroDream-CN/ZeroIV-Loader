@@ -49,6 +49,17 @@ namespace dlclist
 		const std::vector<std::string>& pruneAddons = {},
 		const std::vector<std::string>& claimableAddons = {});
 
+	struct CombinedDataInput
+	{
+		std::string pack;
+		std::string type; // "VEHICLE_METADATA_FILE", "HANDLING_FILE", or "VEHICLE_LAYOUTS_FILE"
+		std::string xml;
+	};
+
+	// Registers vehicles.meta / handling.meta payloads from combine_data 'yes'
+	// resources to be merged into mods/update/update.rpf on Prepare().
+	void ReserveCombinedData(const std::vector<CombinedDataInput>& inputs);
+
 	// Converts mods/update/update.rpf to a plaintext table of contents and
 	// registers every reserved pack. Called before the engine opens the archive.
 	void Prepare();

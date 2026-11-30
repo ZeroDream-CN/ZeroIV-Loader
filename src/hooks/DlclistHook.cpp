@@ -3,7 +3,9 @@
 
 #include "utils/i18n.h"
 #include "utils/inflate.h"
+#include "utils/metacombine.h"
 #include "utils/ngcrypt.h"
+#include "utils/progress_ui.h"
 #include "utils/rpftoc.h"
 
 #include <cctype>
@@ -33,12 +35,16 @@ namespace
 	constexpr uint64_t kReservation = 64ull << 10; // room for every future entry
 	const char* kDlclistPath = "common/data/dlclist.xml";
 	const char* kGameConfigPath = "common/data/gameconfig.xml";
+	const char* kVehiclesMetaPath = "common/data/levels/gta5/vehicles.meta";
+	const char* kHandlingMetaPath = "common/data/handling.meta";
+	const char* kVehicleLayoutsPath = "common/data/ai/vehiclelayouts.meta";
 
 	std::mutex g_mutex;
 	std::vector<std::string> g_packs;
 	std::set<std::string> g_prune_addons;     // "dlcpacks:/name/"
 	std::set<std::string> g_claimable_addons; // "dlcpacks:/name/"
 	std::vector<std::string> g_claimed_addons; // pack names inserted this Prepare
+	std::vector<dlclist::CombinedDataInput> g_combined_inputs;
 
 	fs::path stock_path()
 	{
@@ -60,6 +66,26 @@ namespace
 	fs::path patched_gameconfig_path()
 	{
 		return config::generated_root() / "update.gameconfig.patched.xml";
+	}
+
+	fs::path patched_vehicles_path()
+	{
+		return config::generated_root() / "update.vehicles.patched.xml";
+	}
+
+	fs::path patched_handling_path()
+	{
+		return config::generated_root() / "update.handling.patched.xml";
+	}
+
+	fs::path patched_layouts_path()
+	{
+		return config::generated_root() / "update.vehiclelayouts.patched.xml";
+	}
+
+	fs::path combined_marker_path()
+	{
+		return config::generated_root() / "combine-data-active";
 	}
 
 	struct Stamp
@@ -475,6 +501,28 @@ namespace
 		std::string& out, std::string& error)
 	{
 		return read_xml(path, table, index, kDlclistPath, out, error);
+	}
+
+	bool read_stock_xml(const char* entryPath, std::string& outXml, std::string& error)
+	{
+		const fs::path stock = stock_path();
+		std::error_code ec;
+		if (!fs::is_regular_file(stock, ec))
+		{
+			error = "stock update.rpf not found";
+			return false;
+		}
+		rpftoc::Table stockTable;
+		if (!read_table(stock.string(), stockTable, error))
+			return false;
+		const int idx = stockTable.find(entryPath);
+		if (idx < 0)
+		{
+			error = std::string("missing ") + entryPath + " in stock update.rpf";
+			return false;
+		}
+		return read_xml(stock.string(), stockTable, static_cast<uint32_t>(idx),
+			entryPath, outXml, error);
 	}
 
 	bool write_allowed(const fs::path& target)
@@ -897,6 +945,11 @@ namespace
 		const std::set<std::string>& pruneAddons, const std::set<std::string>& claimableAddons,
 		std::vector<std::string>& claimedAddons,
 		const std::string& gameConfig, GameConfigMode gcMode, const std::string& userGameConfig,
+		const std::vector<metacombine::Source>& combinedVehicles,
+		const std::vector<metacombine::Source>& combinedHandling,
+		const std::vector<metacombine::Source>& combinedLayouts,
+		const std::string& vehiclesMeta, const std::string& handlingMeta,
+		const std::string& layoutsMeta,
 		std::string& error)
 	{
 		const int listIndex = table.find(kDlclistPath);
@@ -966,6 +1019,98 @@ namespace
 					patched_gameconfig_path() });
 		}
 
+		int vehIndex = -1;
+		metacombine::Stats vehStats;
+		std::string vehPatched;
+		bool vehCurrent = true;
+		if (!vehiclesMeta.empty())
+		{
+			progress_ui::UpdateUtf8(82,
+				i18n::isChinese() ? "正在合并 vehicles.meta..." : "Merging vehicles.meta...",
+				"mods/update/update.rpf");
+			vehIndex = table.find(kVehiclesMetaPath);
+			std::string mergeErr;
+			if (vehIndex >= 0 && metacombine::ReconcileVehiclesMeta(
+				vehiclesMeta,
+				[](std::string& out, std::string& err) {
+					return read_stock_xml(kVehiclesMetaPath, out, err);
+				},
+				combinedVehicles, vehPatched, vehStats, mergeErr))
+			{
+				vehCurrent = (vehPatched == vehiclesMeta);
+				if (!vehCurrent)
+					edits.push_back({ static_cast<uint32_t>(vehIndex), kVehiclesMetaPath,
+						vehPatched, patched_vehicles_path() });
+			}
+			else if (!mergeErr.empty())
+			{
+				logger::write("fivem", "[combine] %s: vehicles.meta skipped (%s)",
+					path.c_str(), mergeErr.c_str());
+			}
+		}
+
+		int hndIndex = -1;
+		metacombine::Stats hndStats;
+		std::string hndPatched;
+		bool hndCurrent = true;
+		if (!handlingMeta.empty())
+		{
+			progress_ui::UpdateUtf8(86,
+				i18n::isChinese() ? "正在合并 handling.meta..." : "Merging handling.meta...",
+				"mods/update/update.rpf");
+			hndIndex = table.find(kHandlingMetaPath);
+			std::string mergeErr;
+			if (hndIndex >= 0 && metacombine::ReconcileHandlingMeta(
+				handlingMeta,
+				[](std::string& out, std::string& err) {
+					return read_stock_xml(kHandlingMetaPath, out, err);
+				},
+				combinedHandling, hndPatched, hndStats, mergeErr))
+			{
+				hndCurrent = (hndPatched == handlingMeta);
+				if (!hndCurrent)
+					edits.push_back({ static_cast<uint32_t>(hndIndex), kHandlingMetaPath,
+						hndPatched, patched_handling_path() });
+			}
+			else if (!mergeErr.empty())
+			{
+				logger::write("fivem", "[combine] %s: handling.meta skipped (%s)",
+					path.c_str(), mergeErr.c_str());
+			}
+		}
+
+		int layIndex = -1;
+		metacombine::Stats layStats;
+		std::string layPatched;
+		bool layCurrent = true;
+		if (!layoutsMeta.empty())
+		{
+			progress_ui::UpdateUtf8(88,
+				i18n::isChinese() ? "正在合并 vehiclelayouts.meta..." : "Merging vehiclelayouts.meta...",
+				"mods/update/update.rpf");
+			layIndex = table.find(kVehicleLayoutsPath);
+			std::string mergeErr;
+			if (layIndex >= 0 && metacombine::ReconcileVehicleLayoutsMeta(
+				layoutsMeta,
+				[](std::string& out, std::string& err) {
+					return read_stock_xml(kVehicleLayoutsPath, out, err);
+				},
+				combinedLayouts, layPatched, layStats, mergeErr))
+			{
+				layCurrent = (layPatched == layoutsMeta);
+				if (!layCurrent)
+					edits.push_back({ static_cast<uint32_t>(layIndex), kVehicleLayoutsPath,
+						layPatched, patched_layouts_path() });
+			}
+			else if (!mergeErr.empty())
+			{
+				logger::write("fivem", "[combine] %s: vehiclelayouts.meta skipped (%s)",
+					path.c_str(), mergeErr.c_str());
+			}
+		}
+
+		const bool anyManaged = vehStats.hasManagedBlocks || hndStats.hasManagedBlocks || layStats.hasManagedBlocks;
+
 		// An archive whose table of contents is OPEN but whose payloads are still
 		// ciphertext has to be repaired even when nothing else needs writing.
 		const bool needsPlainify = plainify_enabled() && needs_plainify(table);
@@ -977,14 +1122,33 @@ namespace
 			if (gcIndex >= 0)
 				logger::write("fivem", "[gameconfig] %s: already current (%s)",
 					path.c_str(), gcAction);
+			if (!anyManaged)
+			{
+				std::error_code ec;
+				fs::remove(combined_marker_path(), ec);
+			}
 			return true;
 		}
+
+		progress_ui::UpdateUtf8(90,
+			i18n::isChinese()
+				? (needsPlainify ? "正在解密并写入 mods/update/update.rpf..." : "正在写入并校验 mods/update/update.rpf...")
+				: (needsPlainify ? "Decrypting & writing mods/update/update.rpf..." : "Writing & verifying mods/update/update.rpf..."),
+			"update.rpf");
 
 		if (!write_edits(path, table, edits, error))
 			return false;
 
 		for (const auto& edit : edits)
 			write_text(edit.dump, edit.payload);
+
+		{
+			std::error_code ec;
+			if (anyManaged)
+				write_text(combined_marker_path(), "1\n");
+			else
+				fs::remove(combined_marker_path(), ec);
+		}
 
 		if (!listCurrent)
 			logger::write("fivem", "[dlclist] %s: +%d -%d pack(s), %zu bytes (%s)",
@@ -993,6 +1157,18 @@ namespace
 		if (limits > 0 && !gcCurrent)
 			logger::write("fivem", "[gameconfig] %s: %s (%d): %s",
 				path.c_str(), gcAction, limits, limitReport.c_str());
+		if (!vehCurrent)
+			logger::write("fivem", "[combine] vehicles.meta: +%d ~%d ^%d -%d (%zu bytes)",
+				vehStats.added, vehStats.replaced, vehStats.restored, vehStats.dropped,
+				vehPatched.size());
+		if (!hndCurrent)
+			logger::write("fivem", "[combine] handling.meta: +%d ~%d ^%d -%d (%zu bytes)",
+				hndStats.added, hndStats.replaced, hndStats.restored, hndStats.dropped,
+				hndPatched.size());
+		if (!layCurrent)
+			logger::write("fivem", "[combine] vehiclelayouts.meta: +%d ~%d ^%d -%d (%zu bytes)",
+				layStats.added, layStats.replaced, layStats.restored, layStats.dropped,
+				layPatched.size());
 		return true;
 	}
 }
@@ -1024,17 +1200,38 @@ namespace dlclist
 		return claimed;
 	}
 
+	void ReserveCombinedData(const std::vector<CombinedDataInput>& inputs)
+	{
+		std::lock_guard<std::mutex> lock(g_mutex);
+		g_combined_inputs = inputs;
+	}
+
 	void Prepare()
 	{
 		std::vector<std::string> packs;
 		std::set<std::string> pruneAddons;
 		std::set<std::string> claimableAddons;
+		std::vector<CombinedDataInput> combinedInputs;
 		{
 			std::lock_guard<std::mutex> lock(g_mutex);
 			packs = g_packs;
 			pruneAddons = g_prune_addons;
 			claimableAddons = g_claimable_addons;
+			combinedInputs = g_combined_inputs;
 			g_claimed_addons.clear();
+		}
+
+		std::vector<metacombine::Source> combinedVehicles;
+		std::vector<metacombine::Source> combinedHandling;
+		std::vector<metacombine::Source> combinedLayouts;
+		for (auto& input : combinedInputs)
+		{
+			if (_stricmp(input.type.c_str(), "VEHICLE_METADATA_FILE") == 0)
+				combinedVehicles.push_back({ input.pack, input.xml });
+			else if (_stricmp(input.type.c_str(), "HANDLING_FILE") == 0)
+				combinedHandling.push_back({ input.pack, input.xml });
+			else if (_stricmp(input.type.c_str(), "VEHICLE_LAYOUTS_FILE") == 0)
+				combinedLayouts.push_back({ input.pack, input.xml });
 		}
 
 		// An empty reservation is not the same as "nothing to do": it means every
@@ -1053,7 +1250,9 @@ namespace dlclist
 		}
 
 		std::error_code ec;
-		if (packs.empty() && pruneAddons.empty() && !fs::is_regular_file(mods, ec))
+		if (packs.empty() && pruneAddons.empty() &&
+			combinedVehicles.empty() && combinedHandling.empty() && combinedLayouts.empty() &&
+			!fs::is_regular_file(mods, ec))
 		{
 			// Nothing to register and no mods archive to clean: seeding a 1.9 GB
 			// copy just to prune an empty list would be pure cost.
@@ -1070,6 +1269,10 @@ namespace dlclist
 			}
 
 			// One 1.9 GB copy, once. After this the stock archive is never touched.
+			progress_ui::UpdateUtf8(74,
+				i18n::isChinese() ? "首次初始化：正在复制 update.rpf 到 mods 目录 (约 1.9 GB)..."
+				                  : "First-time setup: copying update.rpf to mods (~1.9 GB)...",
+				mods.string());
 			const Stamp before = stat_file(stock);
 			fs::create_directories(mods.parent_path(), ec);
 			ec.clear();
@@ -1151,9 +1354,51 @@ namespace dlclist
 			}
 		}
 
+		const bool markerActive = fs::is_regular_file(combined_marker_path(), ec);
+		std::string vehiclesMeta;
+		if (!combinedVehicles.empty() || markerActive)
+		{
+			const int vehIndex = table.find(kVehiclesMetaPath);
+			if (vehIndex >= 0 && !read_xml(mods.string(), table, static_cast<uint32_t>(vehIndex),
+					kVehiclesMetaPath, vehiclesMeta, error))
+			{
+				logger::write("fivem", "[combine] %s: %s", mods.string().c_str(), error.c_str());
+				error.clear();
+				vehiclesMeta.clear();
+			}
+		}
+
+		std::string handlingMeta;
+		if (!combinedHandling.empty() || markerActive)
+		{
+			const int hndIndex = table.find(kHandlingMetaPath);
+			if (hndIndex >= 0 && !read_xml(mods.string(), table, static_cast<uint32_t>(hndIndex),
+					kHandlingMetaPath, handlingMeta, error))
+			{
+				logger::write("fivem", "[combine] %s: %s", mods.string().c_str(), error.c_str());
+				error.clear();
+				handlingMeta.clear();
+			}
+		}
+
+		std::string layoutsMeta;
+		if (!combinedLayouts.empty() || markerActive)
+		{
+			const int layIndex = table.find(kVehicleLayoutsPath);
+			if (layIndex >= 0 && !read_xml(mods.string(), table, static_cast<uint32_t>(layIndex),
+					kVehicleLayoutsPath, layoutsMeta, error))
+			{
+				logger::write("fivem", "[combine] %s: %s", mods.string().c_str(), error.c_str());
+				error.clear();
+				layoutsMeta.clear();
+			}
+		}
+
 		std::vector<std::string> claimedAddons;
 		if (!install(mods.string(), table, xml, packs, pruneAddons, claimableAddons, claimedAddons,
-				gameConfig, gcMode, userGameConfig, error))
+				gameConfig, gcMode, userGameConfig,
+				combinedVehicles, combinedHandling, combinedLayouts,
+				vehiclesMeta, handlingMeta, layoutsMeta, error))
 		{
 			logger::write("fivem", "[dlclist] %s: %s", mods.string().c_str(), error.c_str());
 			i18n::show(i18n::Message::ConversionFailed);

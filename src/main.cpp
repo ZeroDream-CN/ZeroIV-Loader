@@ -14,6 +14,7 @@
 #include "utils/fivem.h"
 #include "utils/shutdown.h"
 #include "hooks/BindDescriptorHooks.h"
+#include "hooks/CameraHooks.h"
 
 static bool bInited = false;
 void (*origGetSystemTimeAsFileTime)(LPFILETIME lpSystemTimeAsFileTime);
@@ -58,6 +59,8 @@ void HookGetSystemTimeAsFileTime(LPFILETIME lpSystemTimeAsFileTime)
 
 		memory::InitFuncs::run();
 
+		camerahooks::install();
+
 		// Armed before anything can exit, so a shutdown that hangs is cut short
 		// instead of leaving the process behind.
 		exitguard::install();
@@ -76,6 +79,10 @@ void HookGetSystemTimeAsFileTime(LPFILETIME lpSystemTimeAsFileTime)
 		else
 			logger::write("info", " ZeroIV-Loader %s inited (%s)", ZEROIV_LOADER_VERSION,
 				IsEnhanced() ? "GTA V Enhanced" : "GTA V Legacy");
+	}
+	else
+	{
+		camerahooks::tick();
 	}
 	origGetSystemTimeAsFileTime(lpSystemTimeAsFileTime);
 }

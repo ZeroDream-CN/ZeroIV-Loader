@@ -38,7 +38,10 @@ namespace
 	//      folder of .awc files (matching retail mptuner), not stream.rpf.
 	//   9: mark stream.rpf as overlay="true" so streamed assets in FiveM
 	//      resources can replace stock or earlier-DLC files as well as add new ones.
-	constexpr int kGeneratorVersion = 9;
+	//  10: combine_data 'yes' resources merge VEHICLE_METADATA_FILE / HANDLING_FILE
+	//      into update.rpf instead of staging duplicates into dlc.rpf.
+	//  11: also merge VEHICLE_LAYOUTS_FILE into update.rpf for combine_data 'yes'.
+	constexpr int kGeneratorVersion = 11;
 
 	// The sequence number written to setup2.xml's <order>.
 	//
@@ -807,6 +810,17 @@ namespace dlcgen
 		{
 			const std::string type = map_file_type(file.type);
 			const std::string relative = file.path;
+
+			// combine_data 'yes' resources merge vehicles.meta, handling.meta and
+			// vehiclelayouts.meta directly into mods/update/update.rpf so they
+			// can override stock entries.
+			if (resource.combineData &&
+				(_stricmp(type.c_str(), "VEHICLE_METADATA_FILE") == 0 ||
+				 _stricmp(type.c_str(), "HANDLING_FILE") == 0 ||
+				 _stricmp(type.c_str(), "VEHICLE_LAYOUTS_FILE") == 0))
+			{
+				continue;
+			}
 
 			// AUDIO_WAVEPACK points at a folder of .awc files. Retail stores it
 			// as a plain directory under x64/audio/sfx/<name>/ (not a nested

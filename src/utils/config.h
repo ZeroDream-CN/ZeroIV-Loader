@@ -102,6 +102,7 @@ public:
 		add_default<std::string>("paths", "mods", "", added);
 		add_default<std::string>("paths", "unpackMods", "", added);
 		add_default<std::string>("ui", "language", "auto", added);
+		add_default<bool>("camera", "disableHandbrakeSwing", true, added);
 		// Prefer unpack-mods common/platform files over stock. whitelist = only
 		// `allow` paths; blacklist = everything except `deny`; off = never.
 		// Patterns are relative to common:/ or platform:/ (no mount prefix).

@@ -17,6 +17,7 @@ namespace i18n
 	};
 
 	void init();
+	bool isChinese();
 
 	// Shows `message` as a modal information box. Safe to call from any thread.
 	void show(Message message);
